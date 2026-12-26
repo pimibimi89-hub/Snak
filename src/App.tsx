@@ -1,10 +1,25 @@
-import { Grid, Pause, Play, RotateCcw, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import {
+  Grid,
+  Loader2,
+  LogOut,
+  Pause,
+  Play,
+  RotateCcw,
+  Smartphone,
+  User,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameOverlay } from './components/GameOverlay';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
+import { LoginPage } from './components/LoginPage';
 import { OfflineBanner } from './components/OfflineBanner';
+import { ProfilePage } from './components/ProfilePage';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SignUpPage } from './components/SignUpPage';
 import { TouchDPad } from './components/TouchDPad';
+import { useAuth } from './context/AuthContext';
 import { soundEngine } from './lib/audio';
 import { NeonSnakeEngine } from './lib/snakeEngine';
 import {
@@ -27,6 +42,17 @@ import {
   type WallMode,
 } from './types/game';
 
+type AppRoute = 'home' | 'login' | 'signup' | 'profile';
+
+function parseRouteFromHash(): AppRoute {
+  if (typeof window === 'undefined') return 'home';
+  const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  if (hash === 'login') return 'login';
+  if (hash === 'signup' || hash === 'register') return 'signup';
+  if (hash === 'profile') return 'profile';
+  return 'home';
+}
+
 const INITIAL_HUD: HudSnapshot = {
   status: 'READY',
   score: 0,
@@ -44,10 +70,18 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 export default function App() {
+  const { user, profile, authReady, logout, syncBestScore } = useAuth();
+
+  const [route, setRoute] = useState<AppRoute>(() => parseRouteFromHash());
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [headerLoggingOut, setHeaderLoggingOut] = useState(false);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NeonSnakeEngine | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const syncBestScoreRef = useRef(syncBestScore);
+  syncBestScoreRef.current = syncBestScore;
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [history, setHistory] = useState<ScoreEntry[]>(() => loadScoreHistory());
@@ -57,14 +91,61 @@ export default function App() {
     tickMs: SPEED_CONFIG[loadSettings().speed].baseMs,
   }));
 
+  const navigate = useCallback((target: AppRoute, notice: string | null = null) => {
+    setLoginNotice(notice);
+    setRoute(target);
+    const nextHash = target === 'home' ? '#/' : `#/${target}`;
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+    if (target !== 'home') {
+      engineRef.current?.pauseGame();
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  // Listen to browser back/forward hash navigation
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseRouteFromHash();
+      setRoute(next);
+      if (next !== 'home') {
+        engineRef.current?.pauseGame();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Protect private profile route once Firebase auth state finishes loading
+  useEffect(() => {
+    if (!authReady) return;
+    if (route === 'profile' && !user) {
+      navigate('login', 'Please log in to view your profile.');
+    }
+  }, [authReady, route, user, navigate]);
+
+  // Sync cloud bestScore down into HUD & engine when profile loads
+  useEffect(() => {
+    if (profile && profile.bestScore > hud.highScore) {
+      saveHighScore(profile.bestScore);
+      engineRef.current?.configure({ highScore: profile.bestScore });
+      setHud((prev) => ({
+        ...prev,
+        highScore: Math.max(prev.highScore, profile.bestScore),
+      }));
+    }
+  }, [profile, hud.highScore]);
+
   // Keep audio engine synced with mute preference
   useEffect(() => {
     soundEngine.setMuted(settings.muted);
     saveSettings(settings);
   }, [settings]);
 
-  // Initialize decoupled Canvas2D engine once
+  // Initialize decoupled Canvas2D engine whenever the game view mounts
   useEffect(() => {
+    if (route !== 'home') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -74,9 +155,7 @@ export default function App() {
         setHud(snapshot);
       },
       onGameOver: (result) => {
-        if (result.score > loadHighScore()) {
-          saveHighScore(result.score);
-        } else if (result.isNewBest) {
+        if (result.score > loadHighScore() || result.isNewBest) {
           saveHighScore(result.score);
         }
         if (result.score > 0) {
@@ -88,6 +167,7 @@ export default function App() {
             wallMode: result.wallMode,
           });
           setHistory(updated);
+          void syncBestScoreRef.current(result.score);
         }
       },
     });
@@ -122,7 +202,7 @@ export default function App() {
       engine.stopLoop();
       engineRef.current = null;
     };
-  }, []);
+  }, [route]);
 
   // Sync settings changes into the engine
   useEffect(() => {
@@ -200,11 +280,28 @@ export default function App() {
     setHud((prev) => ({ ...prev, highScore: 0, isNewBest: false }));
   }, []);
 
-  // Keyboard controls
+  const handleHeaderLogout = useCallback(async () => {
+    setHeaderLoggingOut(true);
+    try {
+      await logout();
+      navigate('login', 'You have been logged out.');
+    } finally {
+      setHeaderLoggingOut(false);
+    }
+  }, [logout, navigate]);
+
+  // Keyboard controls active only while on the game board
   useEffect(() => {
+    if (route !== 'home') return;
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
         return;
       }
 
@@ -235,7 +332,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePauseOrPlay, handleRestart, handleToggleMute]);
+  }, [route, handleTogglePauseOrPlay, handleRestart, handleToggleMute]);
 
   // Direct touch swipe controls across the game board
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -262,7 +359,6 @@ export default function App() {
     } else {
       engineRef.current?.queueDirection(dy > 0 ? 'DOWN' : 'UP');
     }
-    // Reset origin so continuous dragging chains turns effortlessly
     swipeStartRef.current = { x: t.clientX, y: t.clientY };
   };
 
@@ -271,14 +367,19 @@ export default function App() {
   };
 
   const levelPct = Math.min(100, Math.round((hud.foodsInLevel / hud.foodsPerLevel) * 100));
+  const accountLabel = profile?.name?.split(' ')[0] || profile?.username || 'Profile';
 
   return (
     <div className="arcade-backdrop flex min-h-[100dvh] flex-col text-[#e8eefb]">
       {/* Compact single-row top bar */}
-      <header className="pt-safe mx-auto flex w-full max-w-5xl items-center justify-between gap-4 border-b border-[#162039] px-4 py-3 sm:px-6">
+      <header className="pt-safe mx-auto flex w-full max-w-5xl items-center justify-between gap-3 border-b border-[#162039] px-4 py-3 sm:px-6">
         <a
-          href="./"
-          className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] rounded-md"
+          href="#/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('home');
+          }}
+          className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] rounded-md"
         >
           <img
             src="./icon.svg"
@@ -294,326 +395,435 @@ export default function App() {
           <button
             type="button"
             onClick={handleToggleMute}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-3 py-2 text-sm font-medium text-[#b4c4e4] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
+            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-2.5 sm:px-3 py-2 text-sm font-medium text-[#b4c4e4] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
             aria-label={settings.muted ? 'Unmute sound effects' : 'Mute sound effects'}
             aria-pressed={settings.muted}
+            title={settings.muted ? 'Unmute' : 'Mute'}
           >
             {settings.muted ? (
               <VolumeX className="h-4 w-4 text-[#ff78b4]" aria-hidden="true" />
             ) : (
               <Volume2 className="h-4 w-4 text-[#00f0ff]" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">{settings.muted ? 'Muted' : 'Sound'}</span>
+            <span className="hidden lg:inline">{settings.muted ? 'Muted' : 'Sound'}</span>
           </button>
 
           <PWAInstallButton />
+
+          {!authReady ? (
+            <div
+              className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-lg border border-[#1f2e4f] bg-[#0c1222]"
+              aria-label="Checking session"
+            >
+              <Loader2 className="h-4 w-4 animate-spin text-[#7ef9ff]" aria-hidden="true" />
+            </div>
+          ) : user ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate('profile')}
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
+                  route === 'profile'
+                    ? 'border-[#00f0ff]/60 bg-[#00f0ff]/16 text-white'
+                    : 'border-[#1f2e4f] bg-[#0c1222] text-[#d4e1f7] hover:border-[#00f0ff]/45 hover:text-white'
+                }`}
+                aria-label="Open profile"
+              >
+                <User className="h-4 w-4 text-[#00f0ff] shrink-0" aria-hidden="true" />
+                <span className="max-w-[84px] truncate sm:max-w-[120px]">{accountLabel}</span>
+              </button>
+              <button
+                type="button"
+                disabled={headerLoggingOut}
+                onClick={handleHeaderLogout}
+                className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-3 py-2 text-sm font-medium text-[#b4c4e4] transition-colors hover:border-[#ff2a85]/50 hover:text-[#ff9ec7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+                aria-label="Logout"
+              >
+                {headerLoggingOut ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>Logout</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate('login')}
+                className={`inline-flex min-h-[40px] items-center justify-center rounded-lg px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
+                  route === 'login'
+                    ? 'text-[#7ef9ff]'
+                    : 'text-[#c7d6f2] hover:text-white'
+                }`}
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('signup')}
+                className="hidden sm:inline-flex min-h-[40px] items-center justify-center rounded-lg bg-[#00f0ff] px-3.5 py-2 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Sign Up
+              </button>
+            </>
+          )}
         </div>
       </header>
 
-      {/* Main responsive arcade workspace */}
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6 lg:grid lg:grid-cols-[minmax(0,560px)_minmax(260px,1fr)] lg:items-start lg:justify-center lg:gap-10">
-        {/* Mobile compact unboxed HUD strip */}
-        <div className="grid grid-cols-3 gap-2 border-b border-[#162039] pb-3 lg:hidden">
-          <div>
-            <div className="text-xs text-[#7c91ba]">Score</div>
-            <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-[#7ef9ff]">
-              {hud.score}
+      {/* Route Views */}
+      {route === 'login' && (
+        <LoginPage
+          notice={loginNotice}
+          onSuccess={() => navigate('home')}
+          onNavigateSignUp={() => navigate('signup')}
+          onNavigateHome={() => navigate('home')}
+        />
+      )}
+
+      {route === 'signup' && (
+        <SignUpPage
+          onSuccess={() => navigate('home')}
+          onNavigateLogin={() => navigate('login')}
+          onNavigateHome={() => navigate('home')}
+        />
+      )}
+
+      {route === 'profile' && (
+        !authReady ? (
+          <div className="mx-auto flex flex-1 flex-col items-center justify-center p-8">
+            <Loader2 className="h-7 w-7 animate-spin text-[#00f0ff]" aria-hidden="true" />
+            <p className="mt-3 text-sm text-[#8ea2c8]">Verifying session…</p>
+          </div>
+        ) : user ? (
+          <ProfilePage
+            onNavigateHome={() => navigate('home')}
+            onLoggedOut={() => navigate('login', 'You have been logged out.')}
+          />
+        ) : null
+      )}
+
+      {/* Home Route: Existing Neon Snake Arcade Game */}
+      {route === 'home' && (
+        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6 lg:grid lg:grid-cols-[minmax(0,560px)_minmax(260px,1fr)] lg:items-start lg:justify-center lg:gap-10">
+          {/* Mobile compact unboxed HUD strip */}
+          <div className="grid grid-cols-3 gap-2 border-b border-[#162039] pb-3 lg:hidden">
+            <div>
+              <div className="text-xs text-[#7c91ba]">Score</div>
+              <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-[#7ef9ff]">
+                {hud.score}
+              </div>
+            </div>
+            <div className="text-center">
+              <div className="text-xs text-[#7c91ba]">High Score</div>
+              <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-white">
+                {hud.highScore}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs text-[#7c91ba]">Level</div>
+              <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-[#10e88a]">
+                {hud.level}
+              </div>
             </div>
           </div>
-          <div className="text-center">
-            <div className="text-xs text-[#7c91ba]">High Score</div>
-            <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-white">
-              {hud.highScore}
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-xs text-[#7c91ba]">Level</div>
-            <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-[#10e88a]">
-              {hud.level}
-            </div>
-          </div>
-        </div>
 
-        {/* Dominant game arena canvas */}
-        <section aria-label="Snake game board" className="mx-auto w-full max-w-[560px]">
-          <div
-            ref={arenaRef}
-            onTouchStart={onTouchStart}
-            onTouchMove={onTouchMove}
-            onTouchEnd={onTouchEnd}
-            className={`relative aspect-square w-full overflow-hidden rounded-xl touch-none select-none transition-shadow duration-200 ${
-              hud.status === 'GAME_OVER' ? 'canvas-frame-gameover' : 'canvas-frame'
-            }`}
-          >
-            <canvas
-              ref={canvasRef}
-              className="block h-full w-full"
-              aria-label="Neon Snake playable canvas"
-            />
-            <GameOverlay
-              hud={hud}
-              speed={settings.speed}
-              wallMode={settings.wallMode}
-              onSelectSpeed={handleSelectSpeed}
-              onSelectWallMode={handleSelectWallMode}
-              onPlay={handlePlay}
-              onResume={handleResume}
-              onRestart={handleRestart}
-            />
-          </div>
-
-          {/* Mobile progress hairline + action row */}
-          <div className="mt-3 flex items-center gap-3 lg:hidden">
-            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#131d36]">
-              <div
-                className="h-full rounded-full bg-[#10e88a] transition-all duration-200"
-                style={{ width: `${levelPct}%` }}
-              />
-            </div>
-            <span className="font-mono text-xs tabular-nums text-[#7c91ba] whitespace-nowrap">
-              {hud.foodsInLevel}/{hud.foodsPerLevel} to Lv {hud.level + 1}
-            </span>
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2.5 lg:hidden">
-            {hud.status === 'PLAYING' ? (
-              <button
-                type="button"
-                onClick={handlePause}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#243456] bg-[#0e162a] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#162341] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
-              >
-                <Pause className="h-4 w-4" aria-hidden="true" />
-                <span>Pause</span>
-              </button>
-            ) : hud.status === 'PAUSED' ? (
-              <button
-                type="button"
-                onClick={handleResume}
-                className="neon-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
-              >
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                <span>Resume</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handlePlay}
-                className="neon-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
-              >
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                <span>Play</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-4 py-2 text-sm font-medium text-[#d4e1f7] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
+          {/* Dominant game arena canvas */}
+          <section aria-label="Snake game board" className="mx-auto w-full max-w-[560px]">
+            <div
+              ref={arenaRef}
+              onTouchStart={onTouchStart}
+              onTouchMove={onTouchMove}
+              onTouchEnd={onTouchEnd}
+              className={`relative aspect-square w-full overflow-hidden rounded-xl touch-none select-none transition-shadow duration-200 ${
+                hud.status === 'GAME_OVER' ? 'canvas-frame-gameover' : 'canvas-frame'
+              }`}
             >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Restart</span>
-            </button>
-          </div>
-
-          {/* Mobile ergonomic touch D-Pad */}
-          {settings.showTouchPad && (
-            <div className="mt-5 pb-safe lg:hidden">
-              <TouchDPad
-                status={hud.status}
-                onDirection={handleDirection}
-                onTogglePauseOrPlay={handleTogglePauseOrPlay}
+              <canvas
+                ref={canvasRef}
+                className="block h-full w-full"
+                aria-label="Neon Snake playable canvas"
+              />
+              <GameOverlay
+                hud={hud}
+                speed={settings.speed}
+                wallMode={settings.wallMode}
+                onSelectSpeed={handleSelectSpeed}
+                onSelectWallMode={handleSelectWallMode}
+                onPlay={handlePlay}
+                onResume={handleResume}
+                onRestart={handleRestart}
               />
             </div>
-          )}
-        </section>
 
-        {/* Side HUD, Controls & Local Leaderboard */}
-        <aside className="flex w-full flex-col gap-6">
-          {/* Desktop metrics (clean unboxed typographic hierarchy) */}
-          <div className="hidden lg:block">
-            <div className="flex items-baseline justify-between gap-4 border-b border-[#1a2540] pb-4">
-              <div>
-                <div className="text-xs font-medium text-[#7c91ba]">Score</div>
-                <div className="neon-text-cyan mt-1 font-mono text-4xl font-bold tabular-nums text-[#7ef9ff]">
-                  {hud.score}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs font-medium text-[#7c91ba]">High Score</div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
-                  {hud.highScore}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-4">
-              <div>
-                <div className="text-xs text-[#7c91ba]">Level</div>
-                <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-[#10e88a]">
-                  {hud.level}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-[#7c91ba]">Length</div>
-                <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-[#dce6fa]">
-                  {hud.length}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-xs text-[#7c91ba]">
-                <span>Next level</span>
-                <span className="font-mono tabular-nums">
-                  {hud.foodsInLevel}/{hud.foodsPerLevel} orbs
-                </span>
-              </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#131d36]">
+            {/* Mobile progress hairline + action row */}
+            <div className="mt-3 flex items-center gap-3 lg:hidden">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#131d36]">
                 <div
                   className="h-full rounded-full bg-[#10e88a] transition-all duration-200"
                   style={{ width: `${levelPct}%` }}
                 />
               </div>
+              <span className="font-mono text-xs tabular-nums text-[#7c91ba] whitespace-nowrap">
+                {hud.foodsInLevel}/{hud.foodsPerLevel} to Lv {hud.level + 1}
+              </span>
             </div>
-          </div>
 
-          {/* Desktop action controls */}
-          <div className="hidden flex-col gap-2.5 lg:flex">
-            {hud.status === 'PLAYING' ? (
+            <div className="mt-3 grid grid-cols-2 gap-2.5 lg:hidden">
+              {hud.status === 'PLAYING' ? (
+                <button
+                  type="button"
+                  onClick={handlePause}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#243456] bg-[#0e162a] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#162341] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
+                >
+                  <Pause className="h-4 w-4" aria-hidden="true" />
+                  <span>Pause</span>
+                </button>
+              ) : hud.status === 'PAUSED' ? (
+                <button
+                  type="button"
+                  onClick={handleResume}
+                  className="neon-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Resume</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePlay}
+                  className="neon-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Play</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handlePause}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-[#243456] bg-[#0e162a] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-[#3c568c] hover:bg-[#162341] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
+                onClick={handleRestart}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-4 py-2 text-sm font-medium text-[#d4e1f7] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer"
               >
-                <Pause className="h-4 w-4" aria-hidden="true" />
-                <span>Pause</span>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>Restart</span>
               </button>
-            ) : hud.status === 'PAUSED' ? (
-              <button
-                type="button"
-                onClick={handleResume}
-                className="neon-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
-              >
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                <span>Resume</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handlePlay}
-                className="neon-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
-              >
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                <span>{hud.status === 'GAME_OVER' ? 'Play Again' : 'Play'}</span>
-              </button>
+            </div>
+
+            {/* Mobile ergonomic touch D-Pad */}
+            {settings.showTouchPad && (
+              <div className="mt-5 pb-safe lg:hidden">
+                <TouchDPad
+                  status={hud.status}
+                  onDirection={handleDirection}
+                  onTogglePauseOrPlay={handleTogglePauseOrPlay}
+                />
+              </div>
             )}
+          </section>
 
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-4 py-2 text-sm font-medium text-[#c7d6f2] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Restart</span>
-            </button>
-          </div>
+          {/* Side HUD, Controls & Local Leaderboard */}
+          <aside className="flex w-full flex-col gap-6">
+            {/* Desktop metrics */}
+            <div className="hidden lg:block">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[#1a2540] pb-4">
+                <div>
+                  <div className="text-xs font-medium text-[#7c91ba]">Score</div>
+                  <div className="neon-text-cyan mt-1 font-mono text-4xl font-bold tabular-nums text-[#7ef9ff]">
+                    {hud.score}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-medium text-[#7c91ba]">High Score</div>
+                  <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
+                    {hud.highScore}
+                  </div>
+                </div>
+              </div>
 
-          {/* Mode & Display Settings */}
-          <section aria-labelledby="settings-heading" className="border-t border-[#1a2540] pt-5">
-            <h2 id="settings-heading" className="text-sm font-semibold text-[#dce6fa]">
-              Settings
-            </h2>
+              <div className="mt-4 grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs text-[#7c91ba]">Level</div>
+                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-[#10e88a]">
+                    {hud.level}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-[#7c91ba]">Length</div>
+                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-[#dce6fa]">
+                    {hud.length}
+                  </div>
+                </div>
+              </div>
 
-            <div className="mt-3 space-y-3">
-              <div>
-                <div className="mb-1.5 text-xs text-[#7c91ba]">Speed</div>
-                <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0c1222] p-1">
-                  {(['chill', 'arcade', 'turbo'] as SpeedPreset[]).map((opt) => (
+              <div className="mt-4">
+                <div className="flex items-center justify-between text-xs text-[#7c91ba]">
+                  <span>Next level</span>
+                  <span className="font-mono tabular-nums">
+                    {hud.foodsInLevel}/{hud.foodsPerLevel} orbs
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#131d36]">
+                  <div
+                    className="h-full rounded-full bg-[#10e88a] transition-all duration-200"
+                    style={{ width: `${levelPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Desktop action controls */}
+            <div className="hidden flex-col gap-2.5 lg:flex">
+              {hud.status === 'PLAYING' ? (
+                <button
+                  type="button"
+                  onClick={handlePause}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-[#243456] bg-[#0e162a] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-[#3c568c] hover:bg-[#162341] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
+                >
+                  <Pause className="h-4 w-4" aria-hidden="true" />
+                  <span>Pause</span>
+                </button>
+              ) : hud.status === 'PAUSED' ? (
+                <button
+                  type="button"
+                  onClick={handleResume}
+                  className="neon-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Resume</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePlay}
+                  className="neon-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-4 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>{hud.status === 'GAME_OVER' ? 'Play Again' : 'Play'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#1f2e4f] bg-[#0c1222] px-4 py-2 text-sm font-medium text-[#c7d6f2] transition-colors hover:border-[#324a7c] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>Restart</span>
+              </button>
+            </div>
+
+            {/* Mode & Display Settings */}
+            <section aria-labelledby="settings-heading" className="border-t border-[#1a2540] pt-5">
+              <h2 id="settings-heading" className="text-sm font-semibold text-[#dce6fa]">
+                Settings
+              </h2>
+
+              <div className="mt-3 space-y-3">
+                <div>
+                  <div className="mb-1.5 text-xs text-[#7c91ba]">Speed</div>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0c1222] p-1">
+                    {(['chill', 'arcade', 'turbo'] as SpeedPreset[]).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => handleSelectSpeed(opt)}
+                        className={`min-h-[36px] rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
+                          settings.speed === opt
+                            ? 'bg-[#1a2848] text-[#7ef9ff]'
+                            : 'text-[#8ea2c8] hover:text-white'
+                        }`}
+                      >
+                        {SPEED_CONFIG[opt].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-xs text-[#7c91ba]">Boundaries</div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0c1222] p-1">
                     <button
-                      key={opt}
                       type="button"
-                      onClick={() => handleSelectSpeed(opt)}
-                      className={`min-h-[36px] rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
-                        settings.speed === opt
+                      onClick={() => handleSelectWallMode('walls')}
+                      className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
+                        settings.wallMode === 'walls'
                           ? 'bg-[#1a2848] text-[#7ef9ff]'
                           : 'text-[#8ea2c8] hover:text-white'
                       }`}
                     >
-                      {SPEED_CONFIG[opt].label}
+                      Solid Walls
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectWallMode('wrap')}
+                      className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
+                        settings.wallMode === 'wrap'
+                          ? 'bg-[#1a2848] text-[#7ef9ff]'
+                          : 'text-[#8ea2c8] hover:text-white'
+                      }`}
+                    >
+                      Wrap Edges
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <div className="mb-1.5 text-xs text-[#7c91ba]">Boundaries</div>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0c1222] p-1">
+                <div className="flex items-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => handleSelectWallMode('walls')}
-                    className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
-                      settings.wallMode === 'walls'
-                        ? 'bg-[#1a2848] text-[#7ef9ff]'
-                        : 'text-[#8ea2c8] hover:text-white'
+                    onClick={handleToggleGrid}
+                    aria-pressed={settings.showGrid}
+                    className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
+                      settings.showGrid
+                        ? 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff]'
+                        : 'border-[#1f2e4f] bg-[#0c1222] text-[#8ea2c8] hover:text-white'
                     }`}
                   >
-                    Solid Walls
+                    <Grid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{settings.showGrid ? 'Grid On' : 'Grid Off'}</span>
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => handleSelectWallMode('wrap')}
-                    className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
-                      settings.wallMode === 'wrap'
-                        ? 'bg-[#1a2848] text-[#7ef9ff]'
-                        : 'text-[#8ea2c8] hover:text-white'
+                    onClick={handleToggleTouchPad}
+                    aria-pressed={settings.showTouchPad}
+                    className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer lg:hidden ${
+                      settings.showTouchPad
+                        ? 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff]'
+                        : 'border-[#1f2e4f] bg-[#0c1222] text-[#8ea2c8] hover:text-white'
                     }`}
                   >
-                    Wrap Edges
+                    <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{settings.showTouchPad ? 'D-Pad On' : 'D-Pad Off'}</span>
                   </button>
                 </div>
               </div>
+            </section>
 
-              <div className="flex items-center gap-2 pt-1">
+            {/* Local Best Runs */}
+            <LeaderboardPanel entries={history} onClear={handleClearScores} />
+
+            {/* Account summary link on sidebar for mobile convenience too */}
+            {!user && (
+              <div className="border-t border-[#1a2540] pt-4 text-xs text-[#7c91ba] sm:hidden">
                 <button
                   type="button"
-                  onClick={handleToggleGrid}
-                  aria-pressed={settings.showGrid}
-                  className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer ${
-                    settings.showGrid
-                      ? 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff]'
-                      : 'border-[#1f2e4f] bg-[#0c1222] text-[#8ea2c8] hover:text-white'
-                  }`}
+                  onClick={() => navigate('signup')}
+                  className="font-semibold text-[#7ef9ff] hover:text-white cursor-pointer"
                 >
-                  <Grid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{settings.showGrid ? 'Grid On' : 'Grid Off'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleTouchPad}
-                  aria-pressed={settings.showTouchPad}
-                  className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap cursor-pointer lg:hidden ${
-                    settings.showTouchPad
-                      ? 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff]'
-                      : 'border-[#1f2e4f] bg-[#0c1222] text-[#8ea2c8] hover:text-white'
-                  }`}
-                >
-                  <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{settings.showTouchPad ? 'D-Pad On' : 'D-Pad Off'}</span>
-                </button>
+                  Create an account
+                </button>{' '}
+                to sync your profile and high score.
               </div>
-            </div>
-          </section>
+            )}
 
-          {/* Local Best Runs */}
-          <LeaderboardPanel entries={history} onClear={handleClearScores} />
-
-          {/* Quiet keyboard controls legend */}
-          <p className="hidden text-xs leading-relaxed text-[#6378a2] lg:block">
-            Arrow keys or WASD to steer · Space to pause · R to restart · M to mute
-          </p>
-        </aside>
-      </main>
+            {/* Quiet keyboard controls legend */}
+            <p className="hidden text-xs leading-relaxed text-[#6378a2] lg:block">
+              Arrow keys or WASD to steer · Space to pause · R to restart · M to mute
+            </p>
+          </aside>
+        </main>
+      )}
 
       <OfflineBanner />
     </div>

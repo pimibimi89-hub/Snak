@@ -24,11 +24,12 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={handleClick}
-        className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#00f0ff]/35 bg-[#00f0ff]/10 px-3.5 py-2 text-sm font-medium text-[#7ef9ff] transition-colors duration-150 hover:border-[#00f0ff]/60 hover:bg-[#00f0ff]/18 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-[#00f0ff]/35 bg-[#00f0ff]/10 px-2.5 sm:px-3.5 py-2 text-sm font-medium text-[#7ef9ff] transition-colors duration-150 hover:border-[#00f0ff]/60 hover:bg-[#00f0ff]/18 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer"
         aria-label="Install Neon Snake app"
+        title="Install App"
       >
         <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>Install App</span>
+        <span className="hidden md:inline">Install App</span>
       </button>
 
       {showGuide && (

@@ -1,0 +1,137 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameKey(key) {
+      return key is string && key.size() >= 3 && key.size() <= 24 && key.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidPlayerId(pid) {
+      return pid is string && pid.size() == 11 && pid.matches('^NS-[A-Z0-9]{8}$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'playerId',
+        'name',
+        'username',
+        'usernameLower',
+        'bio',
+        'bestScore',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'playerId',
+        'name',
+        'username',
+        'usernameLower',
+        'bio',
+        'bestScore',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid == userId
+      && isValidId(data.uid)
+      && isValidPlayerId(data.playerId)
+      && data.name is string
+      && data.name.size() >= 1
+      && data.name.size() <= 60
+      && data.username is string
+      && data.username.size() >= 3
+      && data.username.size() <= 24
+      && data.username.matches('^[a-zA-Z0-9_]+$')
+      && isValidUsernameKey(data.usernameLower)
+      && data.usernameLower == data.username.lower()
+      && data.bio is string
+      && data.bio.size() <= 140
+      && data.bestScore is int
+      && data.bestScore >= 0
+      && data.bestScore <= 9999999
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, usernameLower) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+      && data.uid is string
+      && isValidId(data.uid)
+      && isValidUsernameKey(data.username)
+      && data.username == usernameLower
+      && data.createdAt is timestamp;
+    }
+
+    // Owner-only private user profiles
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.username == incoming().usernameLower;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bio', 'bestScore', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().playerId == existing().playerId
+        && incoming().username == existing().username
+        && incoming().usernameLower == existing().usernameLower
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Atomic username uniqueness reservation registry (no PII or passwords)
+    match /usernames/{usernameLower} {
+      allow get: if isValidUsernameKey(usernameLower);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidUsernameKey(usernameLower)
+        && isValidUsernameClaim(incoming(), usernameLower)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/usernames/$(usernameLower))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == usernameLower;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
