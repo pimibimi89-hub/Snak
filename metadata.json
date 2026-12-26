@@ -1,0 +1,6 @@
+{
+  "name": "Neon Snake",
+  "description": "A smooth, modern neon arcade Snake game with touch, swipe, and keyboard controls, sound effects, local high scores, and offline PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
