@@ -168,6 +168,35 @@ export function ProfilePage({ onNavigateHome, onLoggedOut, onNavigateAdmin }: Pr
           )}
         </div>
 
+        {/* Prominent Admin Panel Access Banner for verified admins */}
+        {isAdmin && onNavigateAdmin && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#00f0ff]/40 bg-[#00f0ff]/10 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-sm font-medium text-[#7ef9ff]">
+              <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Admin access enabled</span>
+            </div>
+            <button
+              type="button"
+              onClick={onNavigateAdmin}
+              className="neon-btn-primary inline-flex min-h-[38px] items-center justify-center rounded-lg bg-[#00f0ff] px-4 py-1.5 text-xs font-semibold text-[#060913] hover:bg-[#5ceeff] whitespace-nowrap cursor-pointer"
+            >
+              Open Admin Panel
+            </button>
+          </div>
+        )}
+
+        {/* Active session indicator for owner clarity */}
+        {user && (
+          <p className="mt-4 text-xs text-[#7387b0]">
+            Signed in as{' '}
+            <span className="font-mono text-[#c7d6f2]">
+              {user.email && !user.email.endsWith('@users.neonsnake.app')
+                ? user.email
+                : `@${profile?.username ?? 'account'} (Username & Password)`}
+            </span>
+          </p>
+        )}
+
         {/* Missing profile recovery state */}
         {!profile && (
           <div className="mt-6 rounded-xl border border-[#ffb800]/35 bg-[#ffb800]/10 p-4 text-sm text-[#ffd666]">

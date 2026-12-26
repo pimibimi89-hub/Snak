@@ -117,6 +117,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (loaded.bestScore > loadHighScore()) {
       saveHighScore(loaded.bestScore);
     }
+    const adminFlag = await checkIsAdminUser(loaded.uid);
+    setIsAdmin(adminFlag);
     return loaded;
   }, []);
 

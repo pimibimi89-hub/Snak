@@ -395,14 +395,14 @@ export default function App() {
   return (
     <div className="arcade-backdrop flex min-h-[100dvh] flex-col text-[#e8eefb]">
       {/* Compact single-row top bar */}
-      <header className="pt-safe mx-auto flex w-full max-w-5xl items-center justify-between gap-3 border-b border-[#162039] px-4 py-3 sm:px-6">
+      <header className="pt-safe mx-auto flex w-full max-w-5xl items-center justify-between gap-2 border-b border-[#162039] px-3 py-3 sm:gap-3 sm:px-6">
         <a
           href="#/"
           onClick={(e) => {
             e.preventDefault();
             navigate('home');
           }}
-          className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] rounded-md"
+          className="inline-flex items-center gap-2 text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] rounded-md sm:text-lg"
         >
           <img
             src="./icon.svg"
@@ -414,7 +414,7 @@ export default function App() {
           <span>Neon Snake</span>
         </a>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
           <button
             type="button"
             onClick={handleToggleMute}
@@ -446,22 +446,22 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigate('admin')}
-                  className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
                     route === 'admin'
-                      ? 'border-[#00f0ff]/65 bg-[#00f0ff]/18 text-white'
-                      : 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff] hover:border-[#00f0ff]/60 hover:bg-[#00f0ff]/18'
+                      ? 'border-[#00f0ff] bg-[#00f0ff]/22 text-white'
+                      : 'border-[#00f0ff]/55 bg-[#00f0ff]/14 text-[#7ef9ff] hover:border-[#00f0ff] hover:bg-[#00f0ff]/24'
                   }`}
                   aria-label="Open Admin Panel"
                   title="Admin Panel"
                 >
                   <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="hidden md:inline">Admin</span>
+                  <span>Admin</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => navigate('profile')}
-                className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-lg border px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
                   route === 'profile'
                     ? 'border-[#00f0ff]/60 bg-[#00f0ff]/16 text-white'
                     : 'border-[#1f2e4f] bg-[#0c1222] text-[#d4e1f7] hover:border-[#00f0ff]/45 hover:text-white'
@@ -469,7 +469,7 @@ export default function App() {
                 aria-label="Open profile"
               >
                 <User className="h-4 w-4 text-[#00f0ff] shrink-0" aria-hidden="true" />
-                <span className="max-w-[84px] truncate sm:max-w-[120px]">{accountLabel}</span>
+                <span className="hidden sm:inline max-w-[120px] truncate">{accountLabel}</span>
               </button>
               <button
                 type="button"

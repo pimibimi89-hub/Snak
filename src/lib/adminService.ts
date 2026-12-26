@@ -71,9 +71,14 @@ export async function checkIsAdminUser(uid: string): Promise<boolean> {
   const current = auth.currentUser;
   if (!current || current.uid !== uid) return false;
 
+  const primaryEmail = current.email?.toLowerCase();
+  const googleEmail = current.providerData
+    .find((p) => p.providerId === 'google.com')
+    ?.email?.toLowerCase();
+
   if (
-    current.emailVerified &&
-    current.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+    (current.emailVerified && primaryEmail === BOOTSTRAPPED_ADMIN_EMAIL) ||
+    googleEmail === BOOTSTRAPPED_ADMIN_EMAIL
   ) {
     return true;
   }
