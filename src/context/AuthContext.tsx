@@ -12,6 +12,7 @@ import {
   fetchUserProfile,
   loginWithUsername,
   logoutUser,
+  signInWithGoogle,
   signUpWithUsername,
   syncRemoteBestScore,
   updateUserProfile,
@@ -27,6 +28,7 @@ interface AuthContextValue {
   profileLoading: boolean;
   signUp: (input: { name: string; username: string; password: string }) => Promise<UserProfile>;
   login: (input: { username: string; password: string }) => Promise<UserProfile | null>;
+  loginWithGoogle: () => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfile: (updates: { name: string; bio: string }) => Promise<UserProfile | null>;
@@ -95,6 +97,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return loaded;
   }, []);
 
+  const loginWithGoogle = useCallback(async () => {
+    const loaded = await signInWithGoogle(loadHighScore());
+    setProfile(loaded);
+    if (loaded.bestScore > loadHighScore()) {
+      saveHighScore(loaded.bestScore);
+    }
+    return loaded;
+  }, []);
+
   const logout = useCallback(async () => {
     await logoutUser();
     setProfile(null);
@@ -139,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileLoading,
       signUp,
       login,
+      loginWithGoogle,
       logout,
       refreshProfile,
       updateProfile,
@@ -151,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileLoading,
       signUp,
       login,
+      loginWithGoogle,
       logout,
       refreshProfile,
       updateProfile,

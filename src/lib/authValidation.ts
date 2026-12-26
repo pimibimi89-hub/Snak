@@ -78,12 +78,47 @@ export function generatePlayerId(): string {
   return `NS-${code}`;
 }
 
+export function buildUsernameCandidate(displayName: string | null, email: string | null): string {
+  const source = displayName?.trim() || email?.split('@')[0] || 'player';
+  let cleaned = source
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/_{2,}/g, '_');
+
+  if (cleaned.length < USERNAME_MIN_LENGTH) {
+    cleaned = `player_${cleaned}`.replace(/_+$/g, '');
+  }
+  if (cleaned.length > USERNAME_MAX_LENGTH) {
+    cleaned = cleaned.slice(0, USERNAME_MAX_LENGTH).replace(/_+$/g, '');
+  }
+  if (cleaned.length < USERNAME_MIN_LENGTH) {
+    return 'neon_player';
+  }
+  return cleaned;
+}
+
 export function mapAuthError(error: unknown, context: 'login' | 'signup' | 'profile'): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
 
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in popup was closed before completing. Please try again.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked by your browser. Please allow pop-ups and try again.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Sign-in was cancelled. Please try again.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this credential using another sign-in method.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This domain is not authorized for Google Sign-In in Firebase Console. Please add it under Authentication → Settings → Authorized domains.';
+  }
   if (code === 'auth/operation-not-allowed') {
     return 'Username/Password sign-in is not enabled yet in Firebase Console. Please enable Email/Password under Authentication → Sign-in method.';
   }

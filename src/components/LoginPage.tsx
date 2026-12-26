@@ -2,6 +2,7 @@ import { AlertCircle, ArrowLeft, AtSign, Eye, EyeOff, Loader2, Lock } from 'luci
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { mapAuthError, validateUsername } from '../lib/authValidation';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface LoginPageProps {
   notice?: string | null;
@@ -16,13 +17,27 @@ export function LoginPage({
   onNavigateSignUp,
   onNavigateHome,
 }: LoginPageProps) {
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      await loginWithGoogle();
+      onSuccess();
+    } catch (err) {
+      setError(mapAuthError(err, 'login'));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,7 +92,22 @@ export function LoginPage({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+        <div className="mt-6">
+          <GoogleSignInButton
+            loading={googleLoading}
+            disabled={submitting}
+            label="Continue with Google"
+            onClick={handleGoogleSignIn}
+          />
+        </div>
+
+        <div className="my-5 flex items-center gap-3 text-xs text-[#6378a2]">
+          <div className="h-px flex-1 bg-[#1a2540]" />
+          <span>or</span>
+          <div className="h-px flex-1 bg-[#1a2540]" />
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {/* Username field */}
           <div>
             <label
@@ -166,7 +196,7 @@ export function LoginPage({
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || googleLoading}
             className="neon-btn-primary mt-2 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-5 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c1222] disabled:cursor-not-allowed disabled:opacity-65 cursor-pointer"
           >
             {submitting ? (

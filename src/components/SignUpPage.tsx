@@ -22,6 +22,7 @@ import {
   validatePassword,
   validateUsername,
 } from '../lib/authValidation';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface SignUpPageProps {
   onSuccess: () => void;
@@ -36,7 +37,7 @@ export function SignUpPage({
   onNavigateLogin,
   onNavigateHome,
 }: SignUpPageProps) {
-  const { signUp } = useAuth();
+  const { signUp, loginWithGoogle } = useAuth();
 
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -47,6 +48,20 @@ export function SignUpPage({
   const [availabilityMsg, setAvailabilityMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      await loginWithGoogle();
+      onSuccess();
+    } catch (err) {
+      setError(mapAuthError(err, 'signup'));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   // Debounced live check for unique username
   useEffect(() => {
@@ -154,7 +169,22 @@ export function SignUpPage({
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+        <div className="mt-6">
+          <GoogleSignInButton
+            loading={googleLoading}
+            disabled={submitting}
+            label="Continue with Google"
+            onClick={handleGoogleSignIn}
+          />
+        </div>
+
+        <div className="my-5 flex items-center gap-3 text-xs text-[#6378a2]">
+          <div className="h-px flex-1 bg-[#1a2540]" />
+          <span>or</span>
+          <div className="h-px flex-1 bg-[#1a2540]" />
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {/* Name field */}
           <div>
             <label htmlFor="signup-name" className="mb-1.5 block text-xs font-medium text-[#b4c4e4]">
@@ -305,7 +335,7 @@ export function SignUpPage({
 
           <button
             type="submit"
-            disabled={submitting || availability === 'checking'}
+            disabled={submitting || googleLoading || availability === 'checking'}
             className="neon-btn-primary mt-2 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[#00f0ff] px-5 py-2.5 text-sm font-semibold text-[#060913] transition-colors hover:bg-[#5ceeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c1222] disabled:cursor-not-allowed disabled:opacity-65 cursor-pointer"
           >
             {submitting ? (

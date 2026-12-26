@@ -1,6 +1,8 @@
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   updateProfile as updateFirebaseAuthProfile,
 } from 'firebase/auth';
@@ -13,8 +15,11 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  buildUsernameCandidate,
   generatePlayerId,
+  NAME_MAX_LENGTH,
   normalizeUsername,
+  USERNAME_MAX_LENGTH,
   usernameToAuthEmail,
   validateBio,
   validateName,
@@ -195,6 +200,88 @@ export async function loginWithUsername(input: {
 
   const credential = await signInWithEmailAndPassword(auth, authEmail, input.password);
   return fetchUserProfile(credential.user.uid);
+}
+
+export async function signInWithGoogle(initialBestScore = 0): Promise<UserProfile> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  const credential = await signInWithPopup(auth, provider);
+  const user = credential.user;
+
+  // Returning Google user — reuse existing Firestore profile
+  const existing = await fetchUserProfile(user.uid);
+  if (existing) {
+    return existing;
+  }
+
+  // First-time Google user — atomically allocate a unique username & profile
+  const rawName = (user.displayName?.trim() || user.email?.split('@')[0] || 'Player').slice(
+    0,
+    NAME_MAX_LENGTH
+  );
+  const baseUsername = buildUsernameCandidate(user.displayName, user.email);
+  const playerId = generatePlayerId();
+  const safeBestScore = Math.max(0, Math.min(9999999, Math.floor(initialBestScore)));
+
+  let chosenUsername = '';
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const suffix =
+      attempt === 0 ? '' : `_${Math.floor(100 + Math.random() * 8999).toString()}`;
+    const maxBase = USERNAME_MAX_LENGTH - suffix.length;
+    const candidate = `${baseUsername.slice(0, maxBase).replace(/_+$/g, '') || 'player'}${suffix}`;
+    const snap = await getDoc(doc(db, 'usernames', candidate));
+    if (!snap.exists()) {
+      chosenUsername = candidate;
+      break;
+    }
+  }
+
+  if (!chosenUsername) {
+    const fallbackSuffix = Math.floor(10000 + Math.random() * 89999).toString();
+    chosenUsername = `player_${fallbackSuffix}`.slice(0, USERNAME_MAX_LENGTH);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'usernames', chosenUsername), {
+    uid: user.uid,
+    username: chosenUsername,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', user.uid), {
+    uid: user.uid,
+    playerId,
+    name: rawName,
+    username: chosenUsername,
+    usernameLower: chosenUsername,
+    bio: '',
+    bestScore: safeBestScore,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+
+  const created = await fetchUserProfile(user.uid);
+  if (created) {
+    return created;
+  }
+
+  return {
+    uid: user.uid,
+    playerId,
+    name: rawName,
+    username: chosenUsername,
+    usernameLower: chosenUsername,
+    bio: '',
+    bestScore: safeBestScore,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
 }
 
 export async function logoutUser(): Promise<void> {
