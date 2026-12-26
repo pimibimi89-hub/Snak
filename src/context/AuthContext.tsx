@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { checkIsAdminUser } from '../lib/adminService';
 import {
   fetchUserProfile,
   loginWithUsername,
@@ -24,6 +25,7 @@ import { loadHighScore, saveHighScore } from '../lib/storage';
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
+  isAdmin: boolean;
   authReady: boolean;
   profileLoading: boolean;
   signUp: (input: { name: string; username: string; password: string }) => Promise<UserProfile>;
@@ -40,6 +42,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
 
@@ -63,11 +66,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
-        void loadProfileForUser(firebaseUser.uid).finally(() => {
-          setAuthReady(true);
-        });
+        void Promise.all([
+          loadProfileForUser(firebaseUser.uid),
+          checkIsAdminUser(firebaseUser.uid),
+        ])
+          .then(([, adminFlag]) => {
+            setIsAdmin(adminFlag);
+          })
+          .catch(() => {
+            setIsAdmin(false);
+          })
+          .finally(() => {
+            setAuthReady(true);
+          });
       } else {
         setProfile(null);
+        setIsAdmin(false);
         setProfileLoading(false);
         setAuthReady(true);
       }
@@ -109,6 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     await logoutUser();
     setProfile(null);
+    setIsAdmin(false);
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -146,6 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       profile,
+      isAdmin,
       authReady,
       profileLoading,
       signUp,
@@ -159,6 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       profile,
+      isAdmin,
       authReady,
       profileLoading,
       signUp,

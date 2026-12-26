@@ -2,15 +2,19 @@ import {
   Grid,
   Loader2,
   LogOut,
+  Megaphone,
   Pause,
   Play,
   RotateCcw,
+  Shield,
   Smartphone,
   User,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminPanel } from './components/AdminPanel';
 import { GameOverlay } from './components/GameOverlay';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { LoginPage } from './components/LoginPage';
@@ -20,6 +24,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { SignUpPage } from './components/SignUpPage';
 import { TouchDPad } from './components/TouchDPad';
 import { useAuth } from './context/AuthContext';
+import { listActiveAnnouncements, type Announcement } from './lib/adminService';
 import { soundEngine } from './lib/audio';
 import { NeonSnakeEngine } from './lib/snakeEngine';
 import {
@@ -42,7 +47,7 @@ import {
   type WallMode,
 } from './types/game';
 
-type AppRoute = 'home' | 'login' | 'signup' | 'profile';
+type AppRoute = 'home' | 'login' | 'signup' | 'profile' | 'admin';
 
 function parseRouteFromHash(): AppRoute {
   if (typeof window === 'undefined') return 'home';
@@ -50,6 +55,7 @@ function parseRouteFromHash(): AppRoute {
   if (hash === 'login') return 'login';
   if (hash === 'signup' || hash === 'register') return 'signup';
   if (hash === 'profile') return 'profile';
+  if (hash === 'admin') return 'admin';
   return 'home';
 }
 
@@ -70,11 +76,13 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 export default function App() {
-  const { user, profile, authReady, logout, syncBestScore } = useAuth();
+  const { user, profile, isAdmin, authReady, logout, syncBestScore } = useAuth();
 
   const [route, setRoute] = useState<AppRoute>(() => parseRouteFromHash());
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [headerLoggingOut, setHeaderLoggingOut] = useState(false);
+  const [activeAnnouncement, setActiveAnnouncement] = useState<Announcement | null>(null);
+  const [dismissedAnnId, setDismissedAnnId] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const arenaRef = useRef<HTMLDivElement | null>(null);
@@ -117,13 +125,28 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Protect private profile route once Firebase auth state finishes loading
+  // Protect private profile & admin routes once Firebase auth state finishes loading
   useEffect(() => {
     if (!authReady) return;
     if (route === 'profile' && !user) {
       navigate('login', 'Please log in to view your profile.');
+    } else if (route === 'admin' && !user) {
+      navigate('login', 'Please sign in with an admin account to access the Admin Panel.');
     }
   }, [authReady, route, user, navigate]);
+
+  // Fetch latest active announcement whenever returning to the game board
+  useEffect(() => {
+    if (route !== 'home') return;
+    let cancelled = false;
+    void listActiveAnnouncements().then((list) => {
+      if (cancelled) return;
+      setActiveAnnouncement(list[0] ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [route]);
 
   // Sync cloud bestScore down into HUD & engine when profile loads
   useEffect(() => {
@@ -419,6 +442,22 @@ export default function App() {
             </div>
           ) : user ? (
             <>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => navigate('admin')}
+                  className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] whitespace-nowrap shrink-0 cursor-pointer ${
+                    route === 'admin'
+                      ? 'border-[#00f0ff]/65 bg-[#00f0ff]/18 text-white'
+                      : 'border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#7ef9ff] hover:border-[#00f0ff]/60 hover:bg-[#00f0ff]/18'
+                  }`}
+                  aria-label="Open Admin Panel"
+                  title="Admin Panel"
+                >
+                  <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden md:inline">Admin</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigate('profile')}
@@ -499,14 +538,70 @@ export default function App() {
         ) : user ? (
           <ProfilePage
             onNavigateHome={() => navigate('home')}
+            onNavigateAdmin={() => navigate('admin')}
             onLoggedOut={() => navigate('login', 'You have been logged out.')}
           />
         ) : null
       )}
 
+      {route === 'admin' && (
+        !authReady ? (
+          <div className="mx-auto flex flex-1 flex-col items-center justify-center p-8">
+            <Loader2 className="h-7 w-7 animate-spin text-[#00f0ff]" aria-hidden="true" />
+            <p className="mt-3 text-sm text-[#8ea2c8]">Checking admin access…</p>
+          </div>
+        ) : user && isAdmin ? (
+          <AdminPanel onNavigateHome={() => navigate('home')} />
+        ) : user ? (
+          <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-4 py-12 text-center">
+            <div className="w-full rounded-2xl border border-[#ff2a85]/35 bg-[#0c1222] p-8 shadow-2xl">
+              <Shield className="mx-auto h-10 w-10 text-[#ff6ea8]" aria-hidden="true" />
+              <h1 className="mt-4 text-xl font-bold text-white">Access Denied</h1>
+              <p className="mt-2 text-sm text-[#a8b9db]">
+                This area is restricted to verified administrators only.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('home')}
+                className="neon-btn-primary mt-6 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#00f0ff] px-6 py-2.5 text-sm font-semibold text-[#060913] hover:bg-[#5ceeff] cursor-pointer"
+              >
+                Back to Game
+              </button>
+            </div>
+          </div>
+        ) : null
+      )}
+
       {/* Home Route: Existing Neon Snake Arcade Game */}
       {route === 'home' && (
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6 lg:grid lg:grid-cols-[minmax(0,560px)_minmax(260px,1fr)] lg:items-start lg:justify-center lg:gap-10">
+        <>
+          {activeAnnouncement && activeAnnouncement.id !== dismissedAnnId && (
+            <div className="mx-auto mt-3 w-full max-w-5xl px-4 sm:px-6">
+              <div
+                role="status"
+                className="flex items-start justify-between gap-3 rounded-xl border border-[#00f0ff]/30 bg-[#0c1222]/90 px-4 py-3 text-sm"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-[#00f0ff]" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <span className="font-semibold text-white">{activeAnnouncement.title}</span>
+                    <span className="mx-2 text-[#4a5e85]" aria-hidden="true">·</span>
+                    <span className="text-[#b4c4e4]">{activeAnnouncement.message}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedAnnId(activeAnnouncement.id)}
+                  aria-label="Dismiss announcement"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#7c91ba] hover:bg-[#1a2848] hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6 lg:grid lg:grid-cols-[minmax(0,560px)_minmax(260px,1fr)] lg:items-start lg:justify-center lg:gap-10">
           {/* Mobile compact unboxed HUD strip */}
           <div className="grid grid-cols-3 gap-2 border-b border-[#162039] pb-3 lg:hidden">
             <div>
@@ -823,6 +918,7 @@ export default function App() {
             </p>
           </aside>
         </main>
+        </>
       )}
 
       <OfflineBanner />

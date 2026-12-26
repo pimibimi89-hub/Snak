@@ -19,6 +19,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email == 'pimibimi89@gmail.com'
+          && request.auth.token.email_verified == true
+        )
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -86,10 +96,47 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
-    // Owner-only private user profiles
-    match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+        'title',
+        'message',
+        'active',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'title',
+        'message',
+        'active',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.title is string
+      && data.title.size() >= 1
+      && data.title.size() <= 80
+      && data.message is string
+      && data.message.size() >= 1
+      && data.message.size() <= 200
+      && data.active is bool
+      && data.createdBy is string
+      && isValidId(data.createdBy)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Trusted admin grant registry (managed only in Firebase Console)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
       allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Owner-only private user profiles with verified admin management access
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(userId)
@@ -103,23 +150,25 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
-        && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bio', 'bestScore', 'updatedAt'])
         && incoming().uid == existing().uid
         && incoming().playerId == existing().playerId
         && incoming().username == existing().username
         && incoming().usernameLower == existing().usernameLower
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bio', 'bestScore', 'updatedAt']))
+          || (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bio', 'bestScore', 'updatedAt']))
+        );
 
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // Atomic username uniqueness reservation registry (no PII or passwords)
+    // Atomic username uniqueness reservation registry
     match /usernames/{usernameLower} {
       allow get: if isValidUsernameKey(usernameLower);
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidUsernameKey(usernameLower)
@@ -131,7 +180,30 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == usernameLower;
 
       allow update: if false;
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidUsernameKey(usernameLower);
+    }
+
+    // Game-wide announcements managed exclusively by verified admins
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || existing().active == true;
+
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
   }
 }

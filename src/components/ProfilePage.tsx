@@ -7,6 +7,7 @@ import {
   Loader2,
   LogOut,
   Save,
+  Shield,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -22,6 +23,7 @@ import {
 interface ProfilePageProps {
   onNavigateHome: () => void;
   onLoggedOut: () => void;
+  onNavigateAdmin?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -31,8 +33,8 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function ProfilePage({ onNavigateHome, onLoggedOut }: ProfilePageProps) {
-  const { user, profile, profileLoading, updateProfile, logout, refreshProfile } = useAuth();
+export function ProfilePage({ onNavigateHome, onLoggedOut, onNavigateAdmin }: ProfilePageProps) {
+  const { user, profile, isAdmin, profileLoading, updateProfile, logout, refreshProfile } = useAuth();
 
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -361,6 +363,16 @@ export function ProfilePage({ onNavigateHome, onLoggedOut }: ProfilePageProps) {
               >
                 Play Neon Snake
               </button>
+              {isAdmin && onNavigateAdmin && (
+                <button
+                  type="button"
+                  onClick={onNavigateAdmin}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#00f0ff]/40 bg-[#00f0ff]/10 px-5 py-2.5 text-sm font-medium text-[#7ef9ff] transition-colors hover:border-[#00f0ff]/70 hover:bg-[#00f0ff]/18 whitespace-nowrap cursor-pointer"
+                >
+                  <Shield className="h-4 w-4" aria-hidden="true" />
+                  <span>Admin Panel</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={loggingOut}

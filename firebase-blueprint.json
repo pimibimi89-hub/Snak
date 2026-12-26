@@ -102,6 +102,66 @@
         "username",
         "createdAt"
       ]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Server-managed admin access document. Clients cannot create, update, or delete admin grants.",
+      "type": "object",
+      "properties": {
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin role was granted."
+        }
+      }
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Game-wide announcement banner managed exclusively by admins.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Short announcement heading.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "description": "Announcement body text displayed to players.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this announcement is currently visible on the game screen."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Admin UID who created this announcement.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the announcement was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the announcement was last updated."
+        }
+      },
+      "required": [
+        "title",
+        "message",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -109,13 +169,25 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-only private user profiles keyed by Firebase Authentication UID."
+      "description": "Owner-only private user profiles keyed by Firebase Authentication UID, with admin management access."
     },
     "/usernames/{usernameLower}": {
       "schema": {
         "$ref": "#/entities/UsernameClaim"
       },
       "description": "Unique lowercase username reservation docs created atomically alongside /users/{userId}."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminGrant"
+      },
+      "description": "Trusted admin allowlist documents managed only via Firebase Console."
+    },
+    "/announcements/{announcementId}": {
+      "schema": {
+        "$ref": "#/entities/Announcement"
+      },
+      "description": "Game-wide announcements readable when active and writable exclusively by admins."
     }
   }
 }
