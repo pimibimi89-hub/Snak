@@ -277,11 +277,11 @@ export default function App() {
       {/* Compact single-row top bar */}
       <header className="pt-safe mx-auto flex w-full max-w-5xl items-center justify-between gap-4 border-b border-[#162039] px-4 py-3 sm:px-6">
         <a
-          href="/"
+          href="./"
           className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff] rounded-md"
         >
           <img
-            src="/icon.svg"
+            src="./icon.svg"
             alt=""
             className="h-7 w-7 rounded-md shrink-0"
             width={28}
